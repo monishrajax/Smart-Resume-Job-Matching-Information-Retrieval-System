@@ -3,6 +3,7 @@
 from flask import Flask, request, jsonify
 from flask_cors import CORS
 from utils.matcher import match_resumes
+from data.sample_dataset import SAMPLE_DATASET
 import logging
 
 # Configure logging
@@ -110,6 +111,12 @@ def match():
     except Exception as e:
         logger.error(f"Unexpected error: {str(e)}", exc_info=True)
         return jsonify({"error": "An internal server error occurred"}), 500
+
+
+@app.route('/dataset/sample', methods=['GET'])
+def sample_dataset():
+    """Return curated sample dataset for quick testing."""
+    return jsonify(SAMPLE_DATASET), 200
 
 
 if __name__ == '__main__':

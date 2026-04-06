@@ -1,6 +1,7 @@
 "use client"
-import { useState, useRef } from 'react'
-import FloatingSymbols from './components/FloatingSymbols'
+import { useMemo, useRef, useState } from "react"
+import FloatingSymbols from "./components/FloatingSymbols"
+import { sampleDataset } from "./data/sampleDataset"
 
 interface Resume {
   name: string
@@ -10,520 +11,308 @@ interface Resume {
 interface MatchResult {
   name: string
   score: number
-  rank : number
 }
 
+const API_BASE_URL = "http://localhost:5001"
+
 function App() {
-  const [jobDescription, setJobDescription] = useState<string>('')
+  const [jobDescription, setJobDescription] = useState("")
   const [resumes, setResumes] = useState<Resume[]>([])
   const [results, setResults] = useState<MatchResult[]>([])
-  const [isLoading, setIsLoading] = useState<boolean>(false)
-  const [error, setError] = useState<string>('')
+  const [isLoading, setIsLoading] = useState(false)
+  const [isLoadingSample, setIsLoadingSample] = useState(false)
+  const [error, setError] = useState("")
   const fileInputRef = useRef<HTMLInputElement>(null)
 
-  /**
-   * Reads uploaded files and converts them to text
-   * @param files - FileList from input element
-   * @returns Promise resolving to array of Resume objects
-   */
+  const topScore = results[0]?.score ?? 0
+  const averageScore = useMemo(() => {
+    if (results.length === 0) return 0
+    const total = results.reduce((sum, result) => sum + result.score, 0)
+    return total / results.length
+  }, [results])
+  const highConfidenceMatches = results.filter((result) => result.score >= 0.7).length
+
   const readFilesToText = async (files: FileList): Promise<Resume[]> => {
-    const resumes: Resume[] = []
+    const parsedResumes: Resume[] = []
     const errors: string[] = []
 
-    for (let i = 0; i < files.length; i++) {
+    for (let i = 0; i < files.length; i += 1) {
       const file = files[i]
-
-      // Validate file type
-      if (!file.name.endsWith('.txt')) {
-        errors.push(`File "${file.name}" is not a .txt file. Please upload only .txt files.`)
+      if (!file.name.toLowerCase().endsWith(".txt")) {
+        errors.push(`"${file.name}" is not a .txt file.`)
         continue
       }
 
       try {
-        // Read file content as text
         const content = await file.text()
-        
-        // Validate content is not empty
         if (!content.trim()) {
-          errors.push(`File "${file.name}" is empty.`)
+          errors.push(`"${file.name}" is empty.`)
           continue
         }
 
-        resumes.push({
-          name: file.name.replace(/\.txt$/i, ''),
-          content: content
+        parsedResumes.push({
+          name: file.name.replace(/\.txt$/i, ""),
+          content,
         })
-      } catch (err) {
-        const errorMessage = err instanceof Error ? err.message : 'Unknown error'
-        errors.push(`Error reading file "${file.name}": ${errorMessage}`)
+      } catch {
+        errors.push(`Could not read "${file.name}".`)
       }
     }
 
-    // Display errors if any
     if (errors.length > 0) {
-      setError(errors.join(' | '))
+      setError(errors.join(" "))
     }
 
-    return resumes
+    return parsedResumes
   }
 
-  /**
-   * Handles file upload event
-   */
   const handleFileUpload = async (event: React.ChangeEvent<HTMLInputElement>) => {
     const files = event.target.files
     if (!files || files.length === 0) return
 
-    const newResumes = await readFilesToText(files)
-
-    if (newResumes.length > 0) {
-      setResumes(prev => [...prev, ...newResumes])
-      setError('')
+    const uploaded = await readFilesToText(files)
+    if (uploaded.length > 0) {
+      setResumes((prev) => [...prev, ...uploaded])
+      setError("")
     }
 
-    // Reset file input
     if (fileInputRef.current) {
-      fileInputRef.current.value = ''
+      fileInputRef.current.value = ""
     }
+  }
+
+  const loadSampleData = async () => {
+    setIsLoadingSample(true)
+    setError("")
+    setResults([])
+
+    try {
+      const response = await fetch(`${API_BASE_URL}/dataset/sample`)
+      if (response.ok) {
+        const data = await response.json()
+        setJobDescription(data.job_description ?? sampleDataset.job_description)
+        setResumes(data.resumes ?? sampleDataset.resumes)
+      } else {
+        setJobDescription(sampleDataset.job_description)
+        setResumes(sampleDataset.resumes)
+      }
+    } catch {
+      setJobDescription(sampleDataset.job_description)
+      setResumes(sampleDataset.resumes)
+    } finally {
+      setIsLoadingSample(false)
+    }
+  }
+
+  const clearWorkspace = () => {
+    setJobDescription("")
+    setResumes([])
+    setResults([])
+    setError("")
   }
 
   const handleRemoveResume = (index: number) => {
-    setResumes(prev => prev.filter((_, i) => i !== index))
+    setResumes((prev) => prev.filter((_, currentIndex) => currentIndex !== index))
   }
 
-  /**
-   * Main function to match resumes against job description
-   * - Validates inputs
-   * - Sends POST request to API
-   * - Displays ranked results with similarity percentage
-   * - Shows loading spinner while processing
-   * - Handles errors properly
-   */
-  const matchResumes = async (): Promise<void> => {
-    // Validation
+  const matchResumes = async () => {
     if (!jobDescription.trim()) {
-      setError('Please enter a job description')
+      setError("Please enter a job description.")
       return
     }
-
     if (resumes.length === 0) {
-      setError('Please upload at least one resume')
+      setError("Please upload at least one resume.")
       return
     }
 
-    // Reset previous results and errors
-    setError('')
-    setResults([])
     setIsLoading(true)
+    setError("")
+    setResults([])
 
     try {
-      // Prepare request payload
       const payload = {
-        resumes: resumes.map(resume => ({
-          name: resume.name,
-          content: resume.content
-        })),
-        job_description: jobDescription.trim()
+        resumes,
+        job_description: jobDescription.trim(),
       }
 
-      // Send POST request using fetch API
-      const response = await fetch('http://localhost:5001/match', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify(payload)
+      const response = await fetch(`${API_BASE_URL}/match`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
       })
 
-      // Handle HTTP errors
       if (!response.ok) {
-        let errorMessage = `HTTP Error: ${response.status} ${response.statusText}`
-        
-        try {
-          const errorData = await response.json()
-          errorMessage = errorData.error || errorMessage
-        } catch {
-          // If response is not JSON, use status text
-          const text = await response.text()
-          errorMessage = text || errorMessage
-        }
-        
-        throw new Error(errorMessage)
+        const errorData = await response.json().catch(() => ({}))
+        throw new Error(errorData.error || `Request failed (${response.status}).`)
       }
 
-      // Parse response
       const data = await response.json()
-
-      // Validate response structure
-      if (!data || !Array.isArray(data.results)) {
-        throw new Error('Invalid response format from server')
+      if (!Array.isArray(data.results)) {
+        throw new Error("Invalid response format from backend.")
       }
-
-      // Display ranked results
       setResults(data.results)
-
     } catch (err) {
-      // Handle different error types (e.g. "Load failed" = backend not reachable)
-      const message = err instanceof Error ? err.message : ''
-      const isConnectionError =
-        err instanceof TypeError && message.includes('fetch') ||
-        message === 'Load failed' ||
-        message === 'Failed to fetch' ||
-        message.includes('NetworkError')
-      if (isConnectionError) {
-        setError('Cannot reach the backend. Start it with: cd backend && pip install -r requirements.txt && python app.py (runs on port 5001)')
-      } else if (err instanceof Error) {
-        setError(err.message)
-      } else {
-        setError('An unexpected error occurred while matching resumes')
-      }
-      
-      // Clear results on error
+      const message = err instanceof Error ? err.message : "Could not complete matching."
+      setError(message)
       setResults([])
     } finally {
-      // Always stop loading spinner
       setIsLoading(false)
     }
   }
 
-  const handleMatch = () => {
-    matchResumes()
-  }
+  const formatPercent = (score: number) => `${(score * 100).toFixed(2)}%`
 
-  const formatScore = (score: number): string => {
-    return (score * 100).toFixed(2)
-  }
-
-  const getScoreColor = (score: number): string => {
-    if (score >= 0.7) return 'text-green-400'
-    if (score >= 0.5) return 'text-yellow-400'
-    return 'text-red-400'
-  }
-
-  /**
-   * Get styling classes for top 3 resumes
-   */
-  const getTopThreeStyling = (index: number) => {
-    if (index === 0) {
-      // Gold for #1
-      return {
-        cardBg: 'bg-gradient-to-br from-yellow-900/30 to-amber-900/20',
-        border: 'border-yellow-500/50',
-        hoverBorder: 'hover:border-yellow-400',
-        badgeBg: 'bg-gradient-to-r from-yellow-400 to-amber-500',
-        badgeText: '🥇 Top Match'
-      }
-    } else if (index === 1) {
-      // Silver for #2
-      return {
-        cardBg: 'bg-gradient-to-br from-gray-700/50 to-slate-700/30',
-        border: 'border-gray-400/50',
-        hoverBorder: 'hover:border-gray-300',
-        badgeBg: 'bg-gradient-to-r from-gray-300 to-slate-400',
-        badgeText: '🥈 Second'
-      }
-    } else if (index === 2) {
-      // Bronze for #3
-      return {
-        cardBg: 'bg-gradient-to-br from-orange-900/30 to-amber-900/20',
-        border: 'border-orange-600/50',
-        hoverBorder: 'hover:border-orange-500',
-        badgeBg: 'bg-gradient-to-r from-orange-400 to-amber-600',
-        badgeText: '🥉 Third'
-      }
-    }
-    return {
-      cardBg: 'bg-gray-700',
-      border: 'border-gray-600',
-      hoverBorder: 'hover:border-blue-500',
-      badgeBg: '',
-      badgeText: ''
-    }
+  const getProgressColor = (score: number) => {
+    if (score >= 0.7) return "from-emerald-400 to-green-500"
+    if (score >= 0.5) return "from-yellow-400 to-amber-500"
+    return "from-rose-400 to-red-500"
   }
 
   return (
-
     <div className="min-h-screen text-gray-100 relative">
       <FloatingSymbols />
-      <div className="container mx-auto px-4 py-8 max-w-6xl relative z-0">
-        {/* Title Section */}
-        <div className="text-center mb-8">
-          <h1 className="font-display text-4xl md:text-5xl font-bold mb-2 bg-gradient-to-r from-blue-400 to-purple-500 bg-clip-text text-transparent tracking-tight">
-            Smart Resume Matching System
+      <main className="container mx-auto max-w-7xl px-4 py-8 relative z-10">
+        <header className="mb-6">
+          <h1 className="font-display text-4xl md:text-5xl font-bold bg-gradient-to-r from-blue-400 to-purple-500 bg-clip-text text-transparent tracking-tight">
+            Smart Resume Matching Dashboard
           </h1>
-          <p className="font-sans text-gray-400 text-lg md:text-xl">
-            Match resumes against job descriptions using AI-powered similarity analysis
+          <p className="text-gray-400 mt-2">
+            Upload resumes, compare against a role, and review ranked relevance in one place.
           </p>
-          <p className="text-xs text-gray-500 mt-2">
-            {jobDescription.length} so this is basically a website about a initiative
-          </p>
-      </div>
+          <div className="mt-4 flex flex-wrap gap-3">
+            <button
+              onClick={loadSampleData}
+              disabled={isLoadingSample}
+              className="rounded-lg border border-blue-400/40 bg-blue-500/10 px-4 py-2 text-sm font-semibold text-blue-200 hover:bg-blue-500/20 disabled:opacity-50"
+            >
+              {isLoadingSample ? "Loading sample..." : "Load Sample Dataset"}
+            </button>
+            <button
+              onClick={clearWorkspace}
+              className="rounded-lg border border-gray-600 px-4 py-2 text-sm font-semibold text-gray-300 hover:bg-gray-800"
+            >
+              Clear Workspace
+            </button>
+          </div>
+        </header>
 
-        {/* Main Content Grid */}
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 mb-6">
-          {/* Left Column - Input Section */}
-          <div className="space-y-6">
-            {/* Job Description Section */}
-            <div className="bg-gray-800/90 rounded-lg p-6 shadow-lg box-glow">
-              <label htmlFor="job-description" className="block text-sm font-semibold mb-3 text-gray-300 font-sans">
+        <section className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-6">
+          <div className="glass-card p-4">
+            <p className="text-xs uppercase tracking-wide text-gray-400">Resumes Loaded</p>
+            <p className="text-2xl font-bold mt-1">{resumes.length}</p>
+          </div>
+          <div className="glass-card p-4">
+            <p className="text-xs uppercase tracking-wide text-gray-400">Top Match</p>
+            <p className="text-2xl font-bold mt-1">{formatPercent(topScore)}</p>
+          </div>
+          <div className="glass-card p-4">
+            <p className="text-xs uppercase tracking-wide text-gray-400">Avg / High Confidence</p>
+            <p className="text-2xl font-bold mt-1">
+              {formatPercent(averageScore)} / {highConfidenceMatches}
+            </p>
+          </div>
+        </section>
+
+        <section className="grid grid-cols-1 xl:grid-cols-2 gap-6">
+          <div className="space-y-5">
+            <div className="glass-card p-5">
+              <label htmlFor="job-description" className="block text-sm font-semibold mb-2 text-gray-300">
                 Job Description
               </label>
               <textarea
                 id="job-description"
                 value={jobDescription}
                 onChange={(e) => setJobDescription(e.target.value)}
-                placeholder="Paste the job description here..."
-                className="w-full h-64 px-4 py-3 bg-gray-700 border border-gray-600 rounded-lg text-gray-100 placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent resize-none"
+                placeholder="Paste or load a job description..."
+                className="h-56 w-full rounded-lg border border-gray-600 bg-gray-800 px-4 py-3 text-gray-100 placeholder-gray-400 focus:border-blue-500 focus:outline-none"
               />
-              <p className="text-xs text-gray-500 mt-2">
-                {jobDescription.length} characters
-        </p>
-      </div>
-
-            {/* Resume Upload Section */}
-            <div className="bg-gray-800/90 rounded-lg p-6 shadow-lg box-glow">
-              <label htmlFor="resume-upload" className="block text-sm font-semibold mb-3 text-gray-300">
-                Upload Resumes (.txt files only)
-              </label>
-              <div className="border-2 border-dashed border-gray-600 rounded-lg p-6 text-center hover:border-blue-500/70 transition-colors shadow-[0_0_15px_rgba(96,165,250,0.08)] hover:shadow-[0_0_20px_rgba(96,165,250,0.15)]">
-                <input
-                  ref={fileInputRef}
-                  id="resume-upload"
-                  type="file"
-                  accept=".txt"
-                  multiple
-                  onChange={handleFileUpload}
-                  className="hidden"
-                />
-                <label
-                  htmlFor="resume-upload"
-                  className="cursor-pointer flex flex-col items-center"
-                >
-                  <svg
-                    className="w-12 h-12 text-gray-400 mb-3"
-                    fill="none"
-                    stroke="currentColor"
-                    viewBox="0 0 24 24"
-                  >
-                    <path
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                      strokeWidth={2}
-                      d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12"
-                    />
-                  </svg>
-                  <span className="text-gray-300 font-medium">
-                    Click to upload or drag and drop
-                  </span>
-                  <span className="text-gray-500 text-sm mt-1">
-                    Multiple .txt files supported
-                  </span>
-                </label>
-              </div>
-
-              {/* Uploaded Resumes List */}
-              {resumes.length > 0 && (
-                <div className="mt-4 space-y-2">
-                  <p className="text-sm font-semibold text-gray-300 mb-2">
-                    Uploaded Resumes ({resumes.length})
-                  </p>
-                  {resumes.map((resume, index) => (
-                    <div
-                      key={index}
-                      className="flex items-center justify-between bg-gray-700 rounded-lg px-4 py-2"
-                    >
-                      <span className="text-gray-200 text-sm truncate flex-1">
-                        {resume.name}
-                      </span>
-                      <button
-                        onClick={() => handleRemoveResume(index)}
-                        className="ml-2 text-red-400 hover:text-red-300 transition-colors"
-                        aria-label="Remove resume"
-                      >
-                        <svg
-                          className="w-5 h-5"
-                          fill="none"
-                          stroke="currentColor"
-                          viewBox="0 0 24 24"
-                        >
-                          <path
-                            strokeLinecap="round"
-                            strokeLinejoin="round"
-                            strokeWidth={2}
-                            d="M6 18L18 6M6 6l12 12"
-                          />
-                        </svg>
-                      </button>
-                    </div>
-                  ))}
-                </div>
-              )}
+              <p className="text-xs text-gray-500 mt-2">{jobDescription.length} characters</p>
             </div>
 
-            {/* Match Button */}
+            <div className="glass-card p-5">
+              <label htmlFor="resume-upload" className="block text-sm font-semibold mb-3 text-gray-300">
+                Resume Files (.txt)
+              </label>
+              <input
+                ref={fileInputRef}
+                id="resume-upload"
+                type="file"
+                accept=".txt"
+                multiple
+                onChange={handleFileUpload}
+                className="hidden"
+              />
+              <label
+                htmlFor="resume-upload"
+                className="block cursor-pointer rounded-lg border-2 border-dashed border-gray-600 bg-gray-800/60 p-5 text-center text-sm text-gray-300 hover:border-blue-500/70"
+              >
+                Click to upload one or more resume text files
+              </label>
+
+              <div className="mt-4 space-y-2 max-h-52 overflow-y-auto">
+                {resumes.length === 0 ? (
+                  <p className="text-sm text-gray-500">No resumes loaded yet.</p>
+                ) : (
+                  resumes.map((resume, index) => (
+                    <div key={`${resume.name}-${index}`} className="rounded-lg bg-gray-800 px-3 py-2 flex items-center justify-between">
+                      <span className="truncate text-sm">{resume.name}</span>
+                      <button onClick={() => handleRemoveResume(index)} className="text-xs text-rose-300 hover:text-rose-200">
+                        Remove
+                      </button>
+                    </div>
+                  ))
+                )}
+              </div>
+            </div>
+
             <button
-              onClick={handleMatch}
-              disabled={isLoading || !jobDescription.trim() || resumes.length === 0}
-              className="w-full bg-gradient-to-r from-blue-600 to-purple-600 hover:from-blue-700 hover:to-purple-700 disabled:from-gray-600 disabled:to-gray-600 disabled:cursor-not-allowed text-white font-semibold py-4 px-6 rounded-lg shadow-lg transition-all transform hover:scale-105 active:scale-95 flex items-center justify-center space-x-2"
+              onClick={matchResumes}
+              disabled={isLoading}
+              className="w-full rounded-lg bg-gradient-to-r from-blue-600 to-purple-600 px-5 py-3 font-semibold text-white hover:from-blue-700 hover:to-purple-700 disabled:cursor-not-allowed disabled:opacity-60"
             >
-              {isLoading ? (
-                <>
-                  <svg
-                    className="animate-spin h-5 w-5 text-white"
-                    xmlns="http://www.w3.org/2000/svg"
-                    fill="none"
-                    viewBox="0 0 24 24"
-                  >
-                    <circle
-                      className="opacity-25"
-                      cx="12"
-                      cy="12"
-                      r="10"
-                      stroke="currentColor"
-                      strokeWidth="4"
-                    ></circle>
-                    <path
-                      className="opacity-75"
-                      fill="currentColor"
-                      d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"
-                    ></path>
-                  </svg>
-                  <span>Matching...</span>
-                </>
-              ) : (
-                <>
-                  <svg
-                    className="w-5 h-5"
-                    fill="none"
-                    stroke="currentColor"
-                    viewBox="0 0 24 24"
-                  >
-                    <path
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                      strokeWidth={2}
-                      d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"
-                    />
-                  </svg>
-                  <span>Match Resumes</span>
-                </>
-              )}
+              {isLoading ? "Matching..." : "Run Matching"}
             </button>
           </div>
 
-          {/* Right Column - Results Section */}
-          <div className="bg-gray-800/90 rounded-lg p-6 shadow-lg box-glow">
-            <h2 className="font-display text-2xl font-bold mb-4 text-gray-200">Match Results</h2>
-            
+          <div className="glass-card p-5">
+            <h2 className="font-display text-2xl font-bold mb-4">Ranking Results</h2>
+
             {error && (
-              <div className="mb-4 p-4 bg-red-900/30 border border-red-500 rounded-lg">
-                <p className="text-red-300 text-sm">{error}</p>
+              <div className="mb-4 rounded-lg border border-rose-500/50 bg-rose-900/20 px-4 py-3 text-sm text-rose-200">
+                {error}
               </div>
             )}
 
-            {results.length === 0 && !isLoading && (
-              <div className="text-center py-12 text-gray-500">
-                <svg
-                  className="w-16 h-16 mx-auto mb-4 opacity-50"
-                  fill="none"
-                  stroke="currentColor"
-                  viewBox="0 0 24 24"
-                >
-                  <path
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    strokeWidth={2}
-                    d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"
-                  />
-                </svg>
-                <p>Results will appear here after matching</p>
+            {results.length === 0 && !isLoading ? (
+              <div className="rounded-lg border border-gray-700 bg-gray-800/40 p-8 text-center text-gray-500">
+                Run matching to see ranked candidates.
               </div>
-            )}
-
-            {results.length > 0 && (
+            ) : (
               <div className="space-y-3">
-                {results.map((result, index) => {
-                  const topThreeStyle = getTopThreeStyling(index)
-                  const isTopThree = index < 3
-                  
-                  return (
-                    <div
-                      key={index}
-                      className={`${topThreeStyle.cardBg} rounded-lg p-5 border-2 ${topThreeStyle.border} ${topThreeStyle.hoverBorder} transition-all shadow-md hover:shadow-lg shadow-[0_0_20px_rgba(96,165,250,0.08)] hover:shadow-[0_0_28px_rgba(96,165,250,0.15)] ${
-                        isTopThree ? 'ring-2 ring-offset-2 ring-offset-gray-800' : ''
-                      } ${
-                        index === 0 ? 'ring-yellow-500/50' : 
-                        index === 1 ? 'ring-gray-400/50' : 
-                        index === 2 ? 'ring-orange-500/50' : ''
-                      }`}
-                    >
-                      <div className="flex items-center justify-between mb-4">
-                        <div className="flex items-center space-x-3 flex-1 min-w-0">
-                          {isTopThree && (
-                            <div className={`${topThreeStyle.badgeBg} text-gray-900 px-3 py-1 rounded-full text-xs font-bold shadow-lg`}>
-                              {topThreeStyle.badgeText}
-                            </div>
-                          )}
-                          <div className={`flex-shrink-0 w-10 h-10 rounded-full flex items-center justify-center text-white font-bold text-sm shadow-md ${
-                            index === 0 ? 'bg-gradient-to-r from-yellow-400 to-amber-500' :
-                            index === 1 ? 'bg-gradient-to-r from-gray-300 to-slate-400' :
-                            index === 2 ? 'bg-gradient-to-r from-orange-400 to-amber-600' :
-                            'bg-gradient-to-r from-blue-500 to-purple-500'
-                          }`}>
-                            {index + 1}
-                          </div>
-                          <h3 className={`text-lg font-semibold truncate ${
-                            isTopThree ? 'text-gray-100' : 'text-gray-200'
-                          }`}>
-                            {result.name}
-                          </h3>
-                        </div>
-                        <div className={`text-2xl font-bold ml-3 ${getScoreColor(result.score)}`}>
-                          {formatScore(result.score)}%
-                        </div>
-                      </div>
-                    
-                    {/* Enhanced Progress Bar */}
-                    <div className="mt-4">
-                      <div className="flex items-center justify-between mb-2">
-                        <span className="text-xs font-medium text-gray-400">Similarity Score</span>
-                        <span className={`text-xs font-semibold ${getScoreColor(result.score)}`}>
-                          {formatScore(result.score)}% match
+                {results.map((result, index) => (
+                  <article key={`${result.name}-${index}`} className="rounded-lg border border-gray-700 bg-gray-800/50 px-4 py-3">
+                    <div className="mb-2 flex items-center justify-between">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span className="h-7 w-7 rounded-full bg-blue-500/30 text-blue-200 flex items-center justify-center text-xs font-bold">
+                          #{index + 1}
                         </span>
+                        <h3 className="truncate font-semibold">{result.name}</h3>
                       </div>
-                      <div className="w-full bg-gray-600/50 rounded-full h-3 overflow-hidden shadow-inner">
-                        <div
-                          className={`h-3 rounded-full transition-all duration-1000 ease-out relative overflow-hidden ${
-                            result.score >= 0.7
-                              ? 'bg-gradient-to-r from-green-400 via-green-500 to-green-400'
-                              : result.score >= 0.5
-                              ? 'bg-gradient-to-r from-yellow-400 via-yellow-500 to-yellow-400'
-                              : 'bg-gradient-to-r from-red-400 via-red-500 to-red-400'
-                          }`}
-                          style={{ width: `${result.score * 100}%` }}
-                        >
-                          {/* Animated shimmer effect */}
-                          <div className="absolute inset-0 bg-gradient-to-r from-transparent via-white/20 to-transparent animate-shimmer"></div>
-                        </div>
-                      </div>
-                      
-                      {/* Score indicator markers */}
-                      <div className="flex justify-between mt-2 text-xs text-gray-500">
-                        <span>0%</span>
-                        <span>25%</span>
-                        <span>50%</span>
-                        <span>75%</span>
-                        <span>100%</span>
-                      </div>
+                      <span className="text-sm font-semibold text-blue-200">{formatPercent(result.score)}</span>
                     </div>
-                  </div>
-                  )
-                })}
+                    <div className="h-2 rounded-full bg-gray-700 overflow-hidden">
+                      <div
+                        className={`h-full rounded-full bg-gradient-to-r ${getProgressColor(result.score)}`}
+                        style={{ width: `${result.score * 100}%` }}
+                      />
+                    </div>
+                  </article>
+                ))}
               </div>
             )}
           </div>
-        </div>
-      </div>
+        </section>
+      </main>
     </div>
   )
 }
