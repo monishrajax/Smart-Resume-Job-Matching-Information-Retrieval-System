@@ -1,3 +1,4 @@
+"use client"
 import { useState, useRef } from 'react'
 import FloatingSymbols from './components/FloatingSymbols'
 
@@ -9,6 +10,7 @@ interface Resume {
 interface MatchResult {
   name: string
   score: number
+  rank : number
 }
 
 function App() {
@@ -125,7 +127,7 @@ function App() {
       }
 
       // Send POST request using fetch API
-      const response = await fetch('http://localhost:5000/match', {
+      const response = await fetch('http://localhost:5001/match', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -161,9 +163,15 @@ function App() {
       setResults(data.results)
 
     } catch (err) {
-      // Handle different error types
-      if (err instanceof TypeError && err.message.includes('fetch')) {
-        setError('Failed to connect to server. Please ensure the backend is running on http://localhost:5000')
+      // Handle different error types (e.g. "Load failed" = backend not reachable)
+      const message = err instanceof Error ? err.message : ''
+      const isConnectionError =
+        err instanceof TypeError && message.includes('fetch') ||
+        message === 'Load failed' ||
+        message === 'Failed to fetch' ||
+        message.includes('NetworkError')
+      if (isConnectionError) {
+        setError('Cannot reach the backend. Start it with: cd backend && pip install -r requirements.txt && python app.py (runs on port 5001)')
       } else if (err instanceof Error) {
         setError(err.message)
       } else {
@@ -234,6 +242,7 @@ function App() {
   }
 
   return (
+
     <div className="min-h-screen text-gray-100 relative">
       <FloatingSymbols />
       <div className="container mx-auto px-4 py-8 max-w-6xl relative z-0">
@@ -244,6 +253,9 @@ function App() {
           </h1>
           <p className="font-sans text-gray-400 text-lg md:text-xl">
             Match resumes against job descriptions using AI-powered similarity analysis
+          </p>
+          <p className="text-xs text-gray-500 mt-2">
+            {jobDescription.length} so this is basically a website about a initiative
           </p>
       </div>
 
